@@ -1,0 +1,47 @@
+# Documentación y seguimiento exclusivos del espacio local
+/arquitectura_flujo_ventas.html
+/roadmap_construccion_flujo_ventas.html
+/seguimiento_implementacion.html
+/contrato_datos_ventas.html
+/instrucciones_flujo_githubactions.txt
+
+# Ventas originales y resultados: conservar fuera del historial
+/ventas/
+/reportes/
+/output/
+/tmp/
+*.xlsx
+*.xls
+*.csv
+*.parquet
+
+# Credenciales y configuración privada
+.env
+.env.*
+!.env.example
+/credentials/
+/secrets/
+*credentials*.json
+*service-account*.json
+*.pem
+*.key
+/.aws/
+/.codex/
+/.agents/
+
+# Entorno Python y cachés
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Temporales del editor y del sistema
+~$*
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
