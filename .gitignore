@@ -45,3 +45,23 @@ htmlcov/
 *.log
 .DS_Store
 Thumbs.db
+
+# Resultados generados, incluso si se cambia la carpeta de salida
+resultados_ventas_*.json
+reporte_ventas_*.html
+
+# Otros entornos y paquetes locales de instalación
+.venv-*/
+/paquetes-openpyxl/
+*.whl
+build/
+dist/
+*.egg-info/
+
+# Archivos auxiliares de pruebas y del editor
+.coverage.*
+coverage.xml
+.mypy_cache/
+*.bak
+*.swp
+*.swo
