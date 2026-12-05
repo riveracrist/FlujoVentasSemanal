@@ -1,6 +1,7 @@
 """Orquestación del workflow con Drive y Docker simulados, sin secretos reales."""
 
 from contextlib import ExitStack, redirect_stderr
+from datetime import datetime, timezone
 import io
 import json
 import os
@@ -189,6 +190,63 @@ class ActionsDrive(unittest.TestCase):
                 self.assertEqual(actions.main(), 1)
             self.assertNotIn("refresh-ficticio", salida.getvalue())
         self.assertFalse(lote[0].exists())
+
+
+class ProgramacionSemanal(unittest.TestCase):
+    def test_lunes_procesa_semana_iso_recien_cerrada_sin_inputs(self):
+        periodo = actions.periodo_ejecucion({"VENTAS_EVENTO": "schedule"},
+                                          datetime(2026, 7, 13, 10, tzinfo=timezone.utc))
+        self.assertEqual((periodo.anio, periodo.semana, periodo.inicio.isoformat(), periodo.fin.isoformat()),
+                         (2026, 28, "2026-07-06", "2026-07-12"))
+
+    def test_cambios_de_anio_iso_con_52_y_53_semanas(self):
+        for instante, esperado in [
+            ("2027-01-04T10:00:00+00:00", (2026, 53)),
+            ("2026-01-05T10:00:00+00:00", (2026, 1)),
+            ("2024-01-01T10:00:00+00:00", (2023, 52)),
+        ]:
+            with self.subTest(instante=instante):
+                p = actions.periodo_ejecucion({"VENTAS_EVENTO": "schedule"}, datetime.fromisoformat(instante))
+                self.assertEqual((p.anio, p.semana), esperado)
+                self.assertEqual(p.inicio.weekday(), 0)
+                self.assertEqual(p.fin.weekday(), 6)
+
+    def test_usa_fecha_de_colombia_y_admite_retraso_dentro_de_la_semana(self):
+        for instante, esperado in [
+            ("2026-07-13T00:30:00+00:00", (2026, 27)),  # En Colombia aún es domingo.
+            ("2026-07-13T04:59:59+00:00", (2026, 27)),
+            ("2026-07-13T05:00:00+00:00", (2026, 28)),
+            ("2026-07-14T15:00:00+00:00", (2026, 28)),
+        ]:
+            with self.subTest(instante=instante):
+                p = actions.periodo_ejecucion({"VENTAS_EVENTO": "schedule"}, datetime.fromisoformat(instante))
+                self.assertEqual((p.anio, p.semana), esperado)
+
+    def test_manual_conserva_periodo_explicito_independiente_del_reloj(self):
+        for evento in ({}, {"VENTAS_EVENTO": "workflow_dispatch"}):
+            p = actions.periodo_ejecucion({**entorno(), **evento}, datetime(2027, 1, 4, tzinfo=timezone.utc))
+            self.assertEqual((p.anio, p.semana), (2026, 28))
+        with self.assertRaises(actions.ErrorPrueba):
+            actions.periodo_ejecucion({"VENTAS_EVENTO": "workflow_dispatch"})
+
+    def test_programacion_no_usa_inputs_manuales_y_valida_credenciales(self):
+        with patch.object(actions, "datetime") as reloj:
+            reloj.now.return_value = datetime(2026, 7, 13, 5, tzinfo=actions.ZONA)
+            config = actions.configuracion({**entorno(), "VENTAS_EVENTO": "schedule",
+                                           "VENTAS_ANIO": "", "VENTAS_SEMANA": ""})
+            self.assertEqual((config[0].anio, config[0].semana), (2026, 28))
+            reloj.now.assert_called_once_with(actions.ZONA)
+            with self.assertRaises(actions.ErrorPrueba):
+                actions.configuracion({**entorno(), "VENTAS_EVENTO": "schedule", actions.SECRETOS[0]: ""})
+        p = actions.periodo_ejecucion({**entorno(), "VENTAS_EVENTO": "schedule"},
+                                     datetime(2027, 1, 4, 10, tzinfo=timezone.utc))
+        self.assertEqual((p.anio, p.semana), (2026, 53))
+
+    def test_rechaza_reloj_sin_zona_y_eventos_no_admitidos(self):
+        with self.assertRaises(actions.ErrorPrueba):
+            actions.periodo_ejecucion({"VENTAS_EVENTO": "schedule"}, datetime(2026, 7, 13, 5))
+        with self.assertRaises(actions.ErrorPrueba):
+            actions.configuracion({**entorno(), "VENTAS_EVENTO": "pull_request"})
 
 
 class CarpetasSemanales(unittest.TestCase):

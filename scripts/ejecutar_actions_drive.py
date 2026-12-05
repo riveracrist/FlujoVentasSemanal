@@ -6,6 +6,7 @@ elige por fecha de modificación. Sus tres XLSX y el HTML comparten ubicación.
 """
 
 from contextlib import ExitStack
+from datetime import datetime, timedelta
 import hashlib
 import json
 import os
@@ -23,7 +24,7 @@ from publicar_reporte_drive import (
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "src"))
-from ventas_semanales.modelo import ErrorDatos, Periodo
+from ventas_semanales.modelo import ErrorDatos, Periodo, ZONA
 
 SECRETOS = ("GOOGLE_DRIVE_TOKEN_LECTURA", "GOOGLE_DRIVE_TOKEN_PUBLICACION")
 
@@ -48,11 +49,31 @@ def leer_token(valor, scopes):
     )}
 
 
-def configuracion(entorno):
+def periodo_ejecucion(entorno, ahora=None):
+    """Schedule procesa la última semana ISO completa en Colombia.
+
+    Las recuperaciones se lanzan manualmente con año/semana explícitos. No se
+    usa el número de semana menos uno: el año ISO también cambia en enero.
+    """
+    evento = entorno.get("VENTAS_EVENTO", "workflow_dispatch")
+    if evento == "schedule":
+        ahora = ahora if ahora is not None else datetime.now(ZONA)
+        if ahora.utcoffset() is None:
+            raise ErrorPrueba("El reloj de la programación debe incluir zona horaria.")
+        hoy = ahora.astimezone(ZONA).date()
+        domingo_cerrado = hoy - timedelta(days=hoy.weekday() + 1)
+        anio, semana, _ = domingo_cerrado.isocalendar()
+        return Periodo.crear(anio, semana)
+    if evento != "workflow_dispatch":
+        raise ErrorPrueba("Solo se admiten ejecuciones manuales o programadas.")
     anio, semana = entorno.get("VENTAS_ANIO", ""), entorno.get("VENTAS_SEMANA", "")
     if not re.fullmatch(r"[0-9]{4}", anio) or not re.fullmatch(r"[0-9]{1,2}", semana):
         raise ErrorPrueba("Indica un año de cuatro cifras y una semana numérica.")
-    periodo = Periodo.crear(int(anio), int(semana))
+    return Periodo.crear(int(anio), int(semana))
+
+
+def configuracion(entorno):
+    periodo = periodo_ejecucion(entorno)
     principal = entorno.get("DRIVE_INPUT_FOLDER_ID", "")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", principal):
         raise ErrorPrueba("Configura DRIVE_INPUT_FOLDER_ID con el ID de la carpeta principal, sin URL.")
@@ -180,6 +201,10 @@ def ejecutar(config, lote):
 def main():
     try:
         config = configuracion(os.environ)
+        periodo = config[0]
+        modo = "programada" if os.environ.get("VENTAS_EVENTO") == "schedule" else "manual"
+        print(f"Ejecución {modo}: ISO {periodo.anio}-W{periodo.semana:02d}, "
+              f"{periodo.inicio} a {periodo.fin} · America/Bogota.", flush=True)
         # Todo el lote está fuera del checkout/contexto Docker y se elimina al terminar.
         mascara_anterior = os.umask(0o077)
         try:
