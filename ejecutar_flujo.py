@@ -2,7 +2,7 @@
 
 import argparse
 import sys
-from pathlibo import Path
+from pathlib import Path
 
 import generar_reporte
 import procesar_ventas
