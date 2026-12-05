@@ -3,12 +3,13 @@ import hashlib
 import json
 import tempfile
 import unittest
+from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 from decimal import Decimal
 from test_procesamiento import PERIODO
-from ventas_semanales.modelo import Venta, fecha
+from ventas_semanales.modelo import CONVENCION, Periodo, Venta, fecha
 from ventas_semanales.metricas import calcular
 from ventas_semanales.reporte import guardar_html, numero, renderizar
 
@@ -29,16 +30,33 @@ class Documento(HTMLParser):
             self.externos.append(tag)
 
 
-def datos(con_ventas=False):
-    ventas = [Venta("T1", t, "C1", "V" + t, fecha("2026-07-05"), '<script>alert("x")</script>',
+def datos(con_ventas=False, periodo=PERIODO, convencion=CONVENCION):
+    ventas = [Venta("T1", t, "C1", "V" + t, fecha(periodo.inicio), '<script>alert("x")</script>',
                     "P1", Decimal(3), Decimal("0.1"), Decimal("0.3"))
               for t in ("id1", "id2", "id3")] if con_ventas else []
-    return {'periodo': {'anio': 2026, 'semana': 28, 'inicio': '2026-07-05', 'fin': '2026-07-11', 'zona_horaria': 'America/Bogota'},
+    return {'periodo': {'anio': periodo.anio, 'semana': periodo.semana, 'inicio': periodo.inicio.isoformat(), 'fin': periodo.fin.isoformat(), 'zona_horaria': 'America/Bogota', 'convencion': convencion},
             'codigo_sha256': 'a'*64, 'calidad': {'fuentes': [], 'archivos_otras_semanas': []},
-            'notas': ['Texto <script>alert(1)</script>'], **calcular(ventas, PERIODO)}
+            'notas': ['Texto <script>alert(1)</script>'], **calcular(ventas, periodo)}
 
 
 class Reporte(unittest.TestCase):
+    def test_iso_informa_periodo_comparacion_y_limite_de_dias_sin_registros(self):
+        html = renderizar(datos(True), "b" * 64)
+        self.assertIn("Semana ISO 28", html)
+        self.assertIn("Domingo 12/07/2026 vs. Lunes 06/07/2026", html)
+        self.assertIn("esto no acredita que la entrega esté completa", html)
+        self.assertNotIn("sábado vs. domingo", html)
+
+    def test_json_historico_conserva_convencion_y_comparacion_de_sus_fechas(self):
+        historico = datos(True, Periodo(2026, 28, date(2026, 7, 5), date(2026, 7, 11)),
+                          "domingo-sabado; semana 1 contiene enero 1")
+        for sin_convencion in (False, True):
+            if sin_convencion:
+                historico["periodo"].pop("convencion")
+            html = renderizar(historico, "b" * 64)
+            self.assertNotIn("Semana ISO", html)
+            self.assertIn("Sábado 11/07/2026 vs. Domingo 05/07/2026", html)
+
     def test_decimales(self):
         self.assertEqual(numero('162070000'), '162.070.000')
         self.assertEqual(numero('623346.15', 2), '623.346,15')
@@ -53,7 +71,7 @@ class Reporte(unittest.TestCase):
         self.assertIn("Tienda1 (id1); Tienda2 (id2); Tienda3 (id3)", html)
         self.assertIn("0,9", html)
         self.assertIn("0,30", html)
-        for dia in range(5, 12):
+        for dia in range(6, 13):
             self.assertIn(f"{dia:02d}/07/2026", html)
 
     def test_vacio_escapado_enlaces_y_autonomia(self):
@@ -65,7 +83,7 @@ class Reporte(unittest.TestCase):
         self.assertIn('No calculable', html)
         self.assertIn('Sin ventas registradas', html)
         self.assertNotIn('NaN', html)
-        for dia in range(5, 12):
+        for dia in range(6, 13):
             self.assertIn(f'{dia:02d}/07/2026', html)
 
     def test_repetible_y_preserva_previo_ante_fallos(self):
@@ -178,9 +196,9 @@ class Dashboard(unittest.TestCase):
 
 class VendedoresYTops(unittest.TestCase):
     def test_serie_diaria_reconcilia_y_no_duplica_tickets(self):
-        ventas = [Venta("T1", "id1", "C1", "V1", fecha("2026-07-05"), "A", "P1", Decimal(1), Decimal(10), Decimal(10)),
-                  Venta("T1", "id1", "C1", "V1", fecha("2026-07-05"), "B", "P2", Decimal(2), Decimal(5), Decimal(10)),
-                  Venta("T2", "id1", "C2", "V1", fecha("2026-07-07"), "A", "P1", Decimal(1), Decimal(10), Decimal(10))]
+        ventas = [Venta("T1", "id1", "C1", "V1", fecha("2026-07-06"), "A", "P1", Decimal(1), Decimal(10), Decimal(10)),
+                  Venta("T1", "id1", "C1", "V1", fecha("2026-07-06"), "B", "P2", Decimal(2), Decimal(5), Decimal(10)),
+                  Venta("T2", "id1", "C2", "V1", fecha("2026-07-08"), "A", "P1", Decimal(1), Decimal(10), Decimal(10))]
         r = calcular(ventas, PERIODO)
         vendedor = r['consolidado']['por_vendedor'][0]
         self.assertEqual(vendedor['por_dia'], r['tiendas']['id1']['por_vendedor'][0]['por_dia'])

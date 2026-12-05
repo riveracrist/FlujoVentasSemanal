@@ -30,7 +30,7 @@ class ActionsDrive(unittest.TestCase):
     def test_configuracion_valida_y_no_acepta_inyeccion_o_periodos_invalidos(self):
         self.assertEqual(actions.configuracion(entorno())[0].semana, 28)
         for cambios in [{"VENTAS_ANIO": "2026; echo fallo"}, {"VENTAS_SEMANA": "$(id)"},
-                        {"VENTAS_SEMANA": "99"}, {"VENTAS_SEMANA": "1"},
+                        {"VENTAS_SEMANA": "99"}, {"VENTAS_ANIO": "2025", "VENTAS_SEMANA": "53"},
                         {"DRIVE_INPUT_FOLDER_ID": "https://drive.google.com/folder/id"},
                         {"DRIVE_INPUT_FOLDER_ID": ""},
                         {actions.SECRETOS[0]: ""}]:
@@ -41,6 +41,11 @@ class ActionsDrive(unittest.TestCase):
         config = actions.configuracion(entorno())
         self.assertEqual(config[1], "principal")
         self.assertEqual(config, actions.configuracion({**entorno(), "DRIVE_OUTPUT_FOLDER_ID": "antiguo"}))
+
+    def test_configuracion_usa_anio_iso_al_cruzar_diciembre(self):
+        periodo = actions.configuracion({**entorno(), "VENTAS_SEMANA": "1"})[0]
+        self.assertEqual((periodo.anio, periodo.inicio.isoformat(), periodo.fin.isoformat()),
+                         (2026, "2025-12-29", "2026-01-04"))
 
     def test_rechaza_tokens_sin_refresh_servidor_ajeno_y_permisos_excesivos(self):
         original = json.loads(entorno()[actions.SECRETOS[0]])

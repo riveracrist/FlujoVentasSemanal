@@ -343,12 +343,13 @@ def pulso(datos):
     mayor = [dia(d["fecha"]) for d in dias if Decimal(d["ventas_cop"]) == maximo]
     menor = [dia(d["fecha"]) for d in dias if Decimal(d["ventas_cop"]) == minimo]
     diff, absoluto, pct = variacion(dias[-1]["ventas_cop"], dias[0]["ventas_cop"])
+    comparacion = dia(dias[-1]["fecha"]) + " vs. " + dia(dias[0]["fecha"])
     return ('<div class="pulso"><article><span class="mini-etiqueta">Pico de ventas</span>'
             f'<strong>{numero(maximo)} <small>COP</small></strong><p>{texto(" · ".join(mayor))}</p></article>'
             '<article><span class="mini-etiqueta">Menor actividad</span>'
             f'<strong>{numero(minimo)} <small>COP</small></strong><p>{texto(" · ".join(menor))}</p></article>'
             '<article><span class="mini-etiqueta">Cierre frente al inicio</span>'
-            f'<strong class="{"positivo" if diff >= 0 else "negativo"}">{pct}</strong><p>{absoluto} · sábado vs. domingo</p></article></div>')
+            f'<strong class="{"positivo" if diff >= 0 else "negativo"}">{pct}</strong><p>{absoluto} · {texto(comparacion)}</p></article></div>')
 
 
 def ranking_diario(datos):
@@ -420,6 +421,8 @@ def hallazgos_detallados(resultado):
 def renderizar(resultado, json_sha256):
     p = resultado["periodo"]
     anio, semana = int(p["anio"]), int(p["semana"])
+    # Un JSON histórico conserva sus fechas y no se reetiqueta como ISO.
+    etiqueta = f'Semana {"ISO " if p.get("convencion", "").startswith("ISO 8601;") else ""}{semana}'
     tiendas = resultado["tiendas"]
     nombres = {k: t["nombre"] for k, t in tiendas.items()}
     colores_vendedores = {v['vendedor_id']: f'hsl({i*137.508 % 360:.1f} 58% 40%)'
@@ -429,7 +432,7 @@ def renderizar(resultado, json_sha256):
     vistas += [(k, f'Tienda {i+1}', t, COLORES[i]) for i, (k,t) in enumerate(tiendas.items())]
     partes = [f'<!doctype html><html lang="es"><head><meta charset="utf-8">'
               f'<meta name="viewport" content="width=device-width,initial-scale=1">'
-              f'<title>Dashboard de ventas · {anio} · Semana {semana}</title><style>{ESTILO}</style></head><body>',
+              f'<title>Dashboard de ventas · {anio} · {etiqueta}</title><style>{ESTILO}</style></head><body>',
               '<a class="saltar" href="#contenido">Saltar al dashboard</a>',
               '<aside class="sidebar" id="sidebar"><div class="marca"><span class="marca-icono">▥</span><div>VENTAS<span>Inteligencia comercial</span></div></div>'
               '<p class="nav-titulo">ESPACIO DE ANÁLISIS</p><nav aria-label="Vistas del dashboard">']
@@ -438,7 +441,7 @@ def renderizar(resultado, json_sha256):
                       f'{" aria-current=page" if not i else ""}><span class="nav-icono" style="color:{color}">{"◈" if not i else "▥"}</span>{titulo}'
                       f'<span class="nav-flecha">›</span></a>')
     partes += ['</nav><div class="sidebar-pie"><span class="estado-punto"></span> Datos del periodo'
-               f'<strong>Semana {semana} · {anio}</strong><small>3 tiendas · Pesos colombianos</small></div></aside>',
+               f'<strong>{etiqueta} · {anio}</strong><small>3 tiendas · Pesos colombianos</small></div></aside>',
                '<div class="velo" id="velo"></div><main id="contenido"><header class="topbar">'
                '<button class="menu" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Abrir navegación">☰</button>'
                '<div class="breadcrumb">Análisis comercial <span>/</span> <strong id="vista-actual">Consolidado</strong></div>'
@@ -451,7 +454,7 @@ def renderizar(resultado, json_sha256):
         evolucion = series + serie_tiendas if consolidado else series
         partes += [f'<section class="vista" id="{texto(clave)}" aria-labelledby="titulo-{texto(clave)}" style="--acento:{color}">',
                    '<div class="vista-cabecera"><div><p class="eyebrow">TU NEGOCIO, EN PERSPECTIVA</p>'
-                   f'<h1 id="titulo-{texto(clave)}" tabindex="-1">{titulo}<span class="semana">Semana {semana}</span></h1>'
+                   f'<h1 id="titulo-{texto(clave)}" tabindex="-1">{titulo}<span class="semana">{etiqueta}</span></h1>'
                    f'<p>{"Una visión conjunta de las tres tiendas." if consolidado else "El pulso de tu tienda, día a día."} '
                    f'{texto(dia(p["inicio"]))} — {texto(dia(p["fin"]))}.</p></div>'
                    '<div class="selector"><label>Evolución y comparación diaria<select aria-label="Métrica de gráficos diarios">'
@@ -488,7 +491,10 @@ def renderizar(resultado, json_sha256):
         f'<meta name="ventas-json-sha256" content="{texto(json_sha256)}">'
         f'<meta name="ventas-procesamiento-sha256" content="{texto(resultado["codigo_sha256"])}">'
         f'<meta name="ventas-generador-sha256" content="{huella.hexdigest()}"></head>')
-    partes += ['<footer><p class="pie">VENTAS / Informe semanal &nbsp; · &nbsp; COP &nbsp; · &nbsp; Disponible sin conexión</p></footer></main>',
+    excluidas = sum(f.get("fuera_periodo", 0) for f in resultado.get("calidad", {}).get("fuentes", []))
+    partes += ['<footer><p class="nota">Los días sin registros se representan con ceros; esto no acredita que la entrega esté completa.</p>',
+               f'<p class="nota">Filas excluidas por fechas ajenas al periodo: {excluidas}.</p>',
+               '<p class="pie">VENTAS / Informe semanal &nbsp; · &nbsp; COP &nbsp; · &nbsp; Disponible sin conexión</p></footer></main>',
                '<div id="tooltip" class="tooltip" role="tooltip" hidden></div>', f'<script>{SCRIPT}</script></body></html>']
     return "\n".join(partes) + "\n"
 

@@ -9,6 +9,7 @@ COLUMNAS = (
     "Nombre Producto", "Producto ID", "Cantidad", "Precio Unitario", "Precio Total",
 )
 ZONA = ZoneInfo("America/Bogota")
+CONVENCION = "ISO 8601; lunes-domingo; año ISO"
 
 
 class ErrorDatos(ValueError):
@@ -17,6 +18,7 @@ class ErrorDatos(ValueError):
 
 @dataclass(frozen=True)
 class Periodo:
+    """Semana ISO completa; anio es el año ISO, incluso al cruzar diciembre."""
     anio: int
     semana: int
     inicio: date
@@ -26,15 +28,11 @@ class Periodo:
     def crear(cls, anio, semana):
         if not 1900 <= anio <= 9998:
             raise ErrorDatos("El año debe estar entre 1900 y 9998.")
-        enero = date(anio, 1, 1)
-        base = enero - timedelta(days=(enero.weekday() + 1) % 7)
-        ultima = 1 + (date(anio, 12, 31) - base).days // 7
+        ultima = date(anio, 12, 28).isocalendar().week
         if not 1 <= semana <= ultima:
-            raise ErrorDatos(f"Semana fuera de rango para {anio}: 1–{ultima}.")
-        inicio = base + timedelta(weeks=semana - 1)
-        fin = inicio + timedelta(days=6)
-        if inicio.year != anio or fin.year != anio:
-            raise ErrorDatos("El periodo cruza años: falta acordar su asignación anual con el usuario.")
+            raise ErrorDatos(f"Semana ISO fuera de rango para {anio}: 1–{ultima}.")
+        inicio = date.fromisocalendar(anio, semana, 1)
+        fin = date.fromisocalendar(anio, semana, 7)
         return cls(anio, semana, inicio, fin)
 
 

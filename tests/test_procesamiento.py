@@ -2,6 +2,7 @@
 
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -26,7 +27,7 @@ from ventas_semanales.proceso import guardar, procesar
 PERIODO = Periodo.crear(2026, 28)
 
 
-def fila(tienda, ticket="T1", producto="P1", cantidad="2", precio="10", total="20", cuando="2026-07-05"):
+def fila(tienda, ticket="T1", producto="P1", cantidad="2", precio="10", total="20", cuando="2026-07-06"):
     return [ticket, tienda, "C1", "V" + tienda, cuando, producto, producto,
             Decimal(cantidad), Decimal(precio), Decimal(total)]
 
@@ -105,11 +106,24 @@ class Validaciones(unittest.TestCase):
 
     def test_limites_fechas_y_zona(self):
         self.filas["id1"] = [fila("id1", ticket=str(i), cuando=f) for i, f in enumerate([
-            "2026-07-04T23:59:59", "2026-07-05T00:00:00", "2026-07-11T23:59:59",
-            "2026-07-12T00:00:00", "2026-07-12T04:59:59+00:00"])]
+            "2026-07-05T23:59:59", "2026-07-06T00:00:00", "2026-07-12T23:59:59",
+            "2026-07-13T00:00:00", "2026-07-13T04:59:59+00:00"])]
         ventas, calidad = self.ejecutar()
         self.assertEqual(len([v for v in ventas if v.tienda == "id1"]), 3)
         self.assertEqual(calidad["fuentes"][0]["fuera_periodo"], 2)
+
+    def test_entradas_del_periodo_anterior_excluyen_domingo_5_y_no_inventan_domingo_12(self):
+        for tienda in self.filas:
+            self.filas[tienda] = [fila(tienda, ticket=f"T{dia}", cuando=f"2026-07-{dia:02d}")
+                                  for dia in range(5, 12)]
+        ventas, calidad = self.ejecutar()
+        self.assertEqual([f["fuera_periodo"] for f in calidad["fuentes"]], [1, 1, 1])
+        r = calcular(ventas, PERIODO)
+        self.assertEqual(r["consolidado"]["resumen"]["ventas_cop"], "360")
+        self.assertEqual(r["consolidado"]["por_dia"][0]["fecha"], "2026-07-06")
+        domingo = r["consolidado"]["por_dia"][-1]
+        self.assertEqual((domingo["fecha"], domingo["ventas_cop"], domingo["lineas"]),
+                         ("2026-07-12", "0", 0))
 
     def test_fecha_invalida_no_se_descarta(self):
         self.filas["id1"][0][4] = "31/02/2026"
@@ -130,7 +144,7 @@ class Validaciones(unittest.TestCase):
             self.ejecutar()
 
     def test_ticket_inconsistente(self):
-        self.filas["id1"].append(fila("id1", producto="P2", cuando="2026-07-06"))
+        self.filas["id1"].append(fila("id1", producto="P2", cuando="2026-07-07"))
         with self.assertRaisesRegex(ErrorDatos, "ticket presenta"):
             self.ejecutar()
 
@@ -154,14 +168,32 @@ class Validaciones(unittest.TestCase):
 
 class PeriodosYMetricas(unittest.TestCase):
     def test_calendario(self):
-        self.assertEqual((PERIODO.inicio, PERIODO.fin), (date(2026, 7, 5), date(2026, 7, 11)))
-        self.assertEqual(Periodo.crear(2026, 29).inicio, date(2026, 7, 12))
-        self.assertEqual(Periodo.crear(2026, 30).fin, date(2026, 7, 25))
+        self.assertEqual((PERIODO.inicio, PERIODO.fin), (date(2026, 7, 6), date(2026, 7, 12)))
+        self.assertEqual(Periodo.crear(2026, 29).inicio, date(2026, 7, 13))
+        self.assertEqual(Periodo.crear(2026, 30).fin, date(2026, 7, 26))
 
-    def test_semana_invalida_o_cambio_de_anio(self):
-        for semana in [0, -1, 54, 1, 53]:
+    def test_semana_invalida(self):
+        for semana in [0, -1, 54]:
             with self.subTest(semana=semana), self.assertRaises(ErrorDatos):
                 Periodo.crear(2026, semana)
+
+    def test_iso_asigna_anio_y_admite_semanas_que_cruzan_diciembre(self):
+        for anio, semana, inicio, fin in [
+            (2026, 1, date(2025, 12, 29), date(2026, 1, 4)),
+            (2026, 53, date(2026, 12, 28), date(2027, 1, 3)),
+            (2027, 1, date(2027, 1, 4), date(2027, 1, 10)),
+            (2020, 53, date(2020, 12, 28), date(2021, 1, 3)),
+        ]:
+            with self.subTest(anio=anio, semana=semana):
+                periodo = Periodo.crear(anio, semana)
+                self.assertEqual((periodo.inicio, periodo.fin), (inicio, fin))
+                self.assertEqual(inicio.isocalendar(), (anio, semana, 1))
+                self.assertEqual(fin.isocalendar(), (anio, semana, 7))
+
+    def test_iso_rechaza_semana_53_en_anios_de_52_y_anios_fuera_de_limite(self):
+        for anio, semana in [(2025, 53), (2027, 53), (1899, 1), (9999, 1)]:
+            with self.subTest(anio=anio, semana=semana), self.assertRaises(ErrorDatos):
+                Periodo.crear(anio, semana)
 
     def test_seriales_excel_y_texto(self):
         self.assertEqual(fecha(Decimal("46208")).date(), date(2026, 7, 5))
@@ -178,7 +210,7 @@ class PeriodosYMetricas(unittest.TestCase):
         self.assertTrue(all(not v for v in r["hallazgos"].values()))
 
     def test_empates(self):
-        ventas = [Venta("T1", t, "C1", "V" + t, fecha("2026-07-05"), "P1", "P1",
+        ventas = [Venta("T1", t, "C1", "V" + t, fecha("2026-07-06"), "P1", "P1",
                         Decimal(1), Decimal(10), Decimal(10)) for t in ("id1", "id2", "id3")]
         r = calcular(ventas, PERIODO)
         self.assertEqual(r["hallazgos"]["tiendas_mayores_ventas"], ["id1", "id2", "id3"])
@@ -289,6 +321,37 @@ class EscrituraYCLI(unittest.TestCase):
         self.assertEqual(codigo, 2)
         self.assertIn("fila 2", err.getvalue())
         self.assertEqual(ruta.read_bytes(), previo)
+
+    def test_flujo_real_iso_cruza_anio_filtra_y_nombra_por_anio_iso(self):
+        entrada = Path(self.temp.name) / "semana_1_2026"
+        entrada.mkdir()
+        for tienda in ("id1", "id2", "id3"):
+            wb = Workbook()
+            wb.active.append(COLUMNAS)
+            for i, cuando in enumerate(["2025-12-28", "2025-12-29", "2026-01-01", "2026-01-04", "2026-01-05"]):
+                wb.active.append(fila(tienda, ticket=f"T{i}", cuando=cuando))
+            wb.save(entrada / f"Ventas semana 1 tienda {tienda}.xlsx")
+            wb.close()
+        salida = Path(self.temp.name) / "salida"
+        proceso = subprocess.run([
+            sys.executable, str(Path(__file__).resolve().parents[1] / "ejecutar_flujo.py"),
+            "--entrada", str(entrada), "--anio", "2026", "--semana", "1", "--salida", str(salida),
+        ], capture_output=True, text=True, timeout=60)
+        self.assertEqual(proceso.returncode, 0, proceso.stderr)
+        r = json.loads((salida / "resultados_ventas_2026_semana_01.json").read_text())
+        self.assertEqual(r["periodo"], {
+            "anio": 2026, "semana": 1, "inicio": "2025-12-29", "fin": "2026-01-04",
+            "zona_horaria": "America/Bogota", "convencion": "ISO 8601; lunes-domingo; año ISO",
+        })
+        self.assertEqual(r["consolidado"]["resumen"]["ventas_cop"], "180")
+        self.assertEqual(r["consolidado"]["resumen"]["transacciones"], 9)
+        self.assertEqual([f["fuera_periodo"] for f in r["calidad"]["fuentes"]], [2, 2, 2])
+        self.assertEqual([d["fecha"] for d in r["consolidado"]["por_dia"]],
+                         ["2025-12-29", "2025-12-30", "2025-12-31", "2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"])
+        html = (salida / "reporte_ventas_2026_semana_01.html").read_text()
+        self.assertIn("Semana ISO 1", html)
+        self.assertIn("Domingo 04/01/2026 vs. Lunes 29/12/2025", html)
+        self.assertIn("Filas excluidas por fechas ajenas al periodo: 6", html)
 
 
 if __name__ == "__main__":

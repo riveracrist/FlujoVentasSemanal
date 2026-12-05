@@ -161,8 +161,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--credenciales", required=True, type=Path)
     parser.add_argument("--carpeta", required=True, help="ID de carpeta de Drive")
-    parser.add_argument("--anio", required=True, type=int)
-    parser.add_argument("--semana", required=True, type=int)
+    parser.add_argument("--anio", required=True, type=int, help="Año ISO de la semana.")
+    parser.add_argument("--semana", required=True, type=int, help="Semana ISO de lunes a domingo.")
     parser.add_argument("--token", type=Path, default=RAIZ / "credentials" / "token_lectura.json")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[A-Za-z0-9_-]+", args.carpeta):
