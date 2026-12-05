@@ -1,3 +1,3 @@
-# Prueba local de metadatos; independiente del entorno de procesamiento/Docker.
+# Integración local con Drive; independiente del entorno de procesamiento/Docker.
 google-api-python-client==2.203.0
 google-auth-oauthlib==1.5.0

@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  python:
+    name: Python (${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.14']
+    steps:
+      - name: Obtener código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Preparar Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-drive.txt
+      - name: Instalar dependencias de procesamiento y Drive
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt -r requirements-drive.txt
+          .venv/bin/python -m pip check
+      - name: Verificar sintaxis
+        run: |
+          .venv/bin/python -m compileall -q procesar_ventas.py generar_reporte.py ejecutar_flujo.py src scripts tests
+          bash -n scripts/validar_docker.sh
+      - name: Comprobar importaciones de clientes Google sin autorización
+        run: .venv/bin/python -c "import googleapiclient.discovery; import google_auth_oauthlib.flow"
+      - name: Ejecutar pruebas Python con datos sintéticos
+        run: .venv/bin/python -m unittest discover -s tests -v
+
+  javascript:
+    name: JavaScript
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Obtener código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Preparar Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verificar sintaxis del dashboard
+        run: node --check src/ventas_semanales/dashboard.js
+      - name: Ejecutar pruebas de interacción
+        run: node --test tests/test_dashboard.cjs
+
+  docker:
+    name: Docker
+    needs: [python, javascript]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Obtener código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Construir imagen
+        run: docker build --tag flujo-ventas:ci .
+      - name: Comprobar arranque del contenedor
+        run: >-
+          docker run --rm --read-only --network none
+          --cap-drop ALL --security-opt no-new-privileges
+          flujo-ventas:ci --help
+
+  resultado:
+    name: CI requerido
+    if: ${{ always() }}
+    needs: [python, javascript, docker]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Exigir que todos los controles terminen correctamente
+        env:
+          RESULTADO_PYTHON: ${{ needs.python.result }}
+          RESULTADO_JAVASCRIPT: ${{ needs.javascript.result }}
+          RESULTADO_DOCKER: ${{ needs.docker.result }}
+        run: |
+          test "$RESULTADO_PYTHON" = success
+          test "$RESULTADO_JAVASCRIPT" = success
+          test "$RESULTADO_DOCKER" = success
