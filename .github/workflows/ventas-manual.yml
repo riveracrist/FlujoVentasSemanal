@@ -1,0 +1,56 @@
+name: Ventas manual
+
+on:
+  workflow_dispatch:
+    inputs:
+      anio:
+        description: Año del periodo (AAAA)
+        required: true
+        type: string
+      semana:
+        description: Semana de domingo a sábado (no ISO)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Serializa todas las publicaciones de este workflow, sin cancelar una subida.
+concurrency:
+  group: ventas-drive-publicacion
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  ventas:
+    name: Descargar, procesar y publicar
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: drive-produccion
+    steps:
+      - name: Obtener código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Preparar Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Instalar dependencias
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt -r requirements-drive.txt
+          .venv/bin/python -m pip check
+      - name: Descargar Excel, ejecutar Docker y publicar HTML
+        env:
+          VENTAS_ANIO: ${{ inputs.anio }}
+          VENTAS_SEMANA: ${{ inputs.semana }}
+          DRIVE_INPUT_FOLDER_ID: ${{ vars.DRIVE_INPUT_FOLDER_ID }}
+          DRIVE_OUTPUT_FOLDER_ID: ${{ vars.DRIVE_OUTPUT_FOLDER_ID }}
+          GOOGLE_DRIVE_TOKEN_LECTURA: ${{ secrets.GOOGLE_DRIVE_TOKEN_LECTURA }}
+          GOOGLE_DRIVE_TOKEN_PUBLICACION: ${{ secrets.GOOGLE_DRIVE_TOKEN_PUBLICACION }}
+        run: .venv/bin/python scripts/ejecutar_actions_drive.py
