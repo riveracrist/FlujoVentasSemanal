@@ -65,3 +65,19 @@ coverage.xml
 *.bak
 *.swp
 *.swo
+
+# OAuth de Google: proteger también copias fuera de las carpetas privadas
+*client_secret*.json*
+*client-secret*.json*
+token*.json*
+*_token*.json*
+*service_account*.json*
+**/credentials/
+**/secrets/
+*.p12
+*.pfx
+
+# Descargas y validación locales de Drive/Docker
+descarga.json
+*.part
+/reportes-docker/

@@ -51,7 +51,10 @@ def detalle(ventas, periodo):
     for clave, filas in sorted(vendedores.items()):
         valores = resumen(filas)
         por_vendedor.append({"vendedor_id": clave, "tienda_id": filas[0].tienda, **valores,
-                             "participacion_ventas_pct": razon(Decimal(valores["ventas_cop"]), total, True)})
+                             "participacion_ventas_pct": razon(Decimal(valores["ventas_cop"]), total, True),
+                             "por_dia": [{"fecha": (periodo.inicio + timedelta(days=i)).isoformat(),
+                                          **resumen([v for v in filas if v.fecha.date() == periodo.inicio + timedelta(days=i)])}
+                                         for i in range(7)]})
     ranking = sorted(por_producto, key=lambda p: (-Decimal(p["unidades"]), -Decimal(p["ventas_cop"]), p["producto_id"]))
     menor = sorted(por_producto, key=lambda p: (Decimal(p["unidades"]), Decimal(p["ventas_cop"]), p["producto_id"]))
     return {"resumen": resumen(ventas),

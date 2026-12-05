@@ -1,0 +1,19 @@
+# Contexto permitido: solo código y dependencias, nunca ventas o credenciales.
+**
+!Dockerfile
+!.dockerignore
+!requirements.txt
+!procesar_ventas.py
+!generar_reporte.py
+!ejecutar_flujo.py
+!src/
+!src/ventas_semanales/
+!src/ventas_semanales/__init__.py
+!src/ventas_semanales/modelo.py
+!src/ventas_semanales/lectura.py
+!src/ventas_semanales/metricas.py
+!src/ventas_semanales/proceso.py
+!src/ventas_semanales/cli.py
+!src/ventas_semanales/reporte.py
+!src/ventas_semanales/dashboard.css
+!src/ventas_semanales/dashboard.js
