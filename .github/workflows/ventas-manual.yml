@@ -1,6 +1,9 @@
-name: Ventas manual
+name: Ventas semanales
 
 on:
+  # Lunes 05:00 America/Bogota = lunes 10:00 UTC.
+  schedule:
+    - cron: '0 10 * * 1'
   workflow_dispatch:
     inputs:
       anio:
@@ -47,6 +50,7 @@ jobs:
           .venv/bin/python -m pip check
       - name: Descargar Excel, ejecutar Docker y publicar HTML
         env:
+          VENTAS_EVENTO: ${{ github.event_name }}
           VENTAS_ANIO: ${{ inputs.anio }}
           VENTAS_SEMANA: ${{ inputs.semana }}
           # Carpeta principal: contiene semana_N_AAAA con sus XLSX y HTML.
