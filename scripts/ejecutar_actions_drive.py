@@ -1,4 +1,9 @@
-"""Orquesta Drive → Docker → Drive sin autorización interactiva ni reemplazos."""
+"""Orquesta Drive → Docker → Drive dentro de semana_N_AAAA.
+
+DRIVE_INPUT_FOLDER_ID identifica la carpeta principal, cuyos hijos directos son
+las carpetas semanales. La carpeta del periodo debe existir: no se crea ni se
+elige por fecha de modificación. Sus tres XLSX y el HTML comparten ubicación.
+"""
 
 from contextlib import ExitStack
 import hashlib
@@ -10,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 
-from comprobar_drive import ErrorPrueba, FOLDER_MIME
+from comprobar_drive import ErrorPrueba, FOLDER_MIME, consultar_carpeta
 from validar_descarga_drive import descargar_lote, SCOPES as SCOPES_LECTURA
 from publicar_reporte_drive import (
     buscar_reportes, publicar, validar_reporte, SCOPES as SCOPES_PUBLICACION,
@@ -48,14 +53,42 @@ def configuracion(entorno):
     if not re.fullmatch(r"[0-9]{4}", anio) or not re.fullmatch(r"[0-9]{1,2}", semana):
         raise ErrorPrueba("Indica un año de cuatro cifras y una semana numérica.")
     periodo = Periodo.crear(int(anio), int(semana))
-    carpetas = [entorno.get(k, "") for k in ("DRIVE_INPUT_FOLDER_ID", "DRIVE_OUTPUT_FOLDER_ID")]
-    if not all(re.fullmatch(r"[A-Za-z0-9_-]+", c) for c in carpetas):
-        raise ErrorPrueba("Configura los IDs de las carpetas de entrada y salida, sin URL.")
+    principal = entorno.get("DRIVE_INPUT_FOLDER_ID", "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", principal):
+        raise ErrorPrueba("Configura DRIVE_INPUT_FOLDER_ID con el ID de la carpeta principal, sin URL.")
     lectura = leer_token(entorno.get(SECRETOS[0]), SCOPES_LECTURA)
     escritura = leer_token(entorno.get(SECRETOS[1]), SCOPES_PUBLICACION)
     if lectura["client_id"] != escritura["client_id"]:
         raise ErrorPrueba("Los dos tokens deben pertenecer al mismo cliente OAuth.")
-    return periodo, *carpetas, lectura, escritura
+    return periodo, principal, lectura, escritura
+
+
+def resolver_carpeta_semanal(servicio, principal, periodo):
+    """Exige una única carpeta real del periodo, directamente bajo la principal.
+
+    consultar_carpeta valida la raíz y recorre todas las páginas; una búsqueda
+    incompleta no permite confirmar unicidad. No se siguen accesos directos.
+    """
+    nombre = f"semana_{periodo.semana}_{periodo.anio}"
+    _, hijos = consultar_carpeta(servicio, principal)
+    carpetas = [hijo for hijo in hijos
+                if hijo.get("name") == nombre and hijo.get("mimeType") == FOLDER_MIME]
+    if not carpetas:
+        raise ErrorPrueba(f"No existe la carpeta semanal {nombre} en la carpeta principal o no es accesible.")
+    if len(carpetas) != 1:
+        raise ErrorPrueba(f"Hay varias carpetas llamadas {nombre}; no se elegirá una automáticamente.")
+    carpeta_id = carpetas[0].get("id", "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", carpeta_id):
+        raise ErrorPrueba("Drive no aportó un ID válido para la carpeta semanal.")
+    carpeta = servicio.files().get(
+        fileId=carpeta_id, fields="id,name,mimeType,parents,trashed",
+        supportsAllDrives=True,
+    ).execute()
+    if (carpeta.get("id") != carpeta_id or carpeta.get("name") != nombre
+            or carpeta.get("mimeType") != FOLDER_MIME or carpeta.get("trashed")
+            or principal not in carpeta.get("parents", [])):
+        raise ErrorPrueba("La carpeta semanal cambió o dejó de estar en la carpeta principal.")
+    return carpeta_id
 
 
 def renovar(datos):
@@ -114,19 +147,23 @@ def procesar_docker(entrada, salida, periodo):
 def ejecutar(config, lote):
     from googleapiclient.discovery import build
 
-    periodo, origen, destino, token_lectura, token_publicacion = config
+    periodo, principal, token_lectura, token_publicacion = config
     nombre = f"reporte_ventas_{periodo.anio}_semana_{periodo.semana:02d}.html"
     with ExitStack() as stack:
         lectura = stack.enter_context(build("drive", "v3", credentials=renovar(token_lectura), cache_discovery=False))
         escritura = stack.enter_context(build("drive", "v3", credentials=renovar(token_publicacion), cache_discovery=False))
-        comprobar_destino(escritura, destino, nombre)
-        print("Autenticación no interactiva y destino verificados.", flush=True)
-        entrada = descargar_lote(lectura, origen, periodo.semana, lote)
+        semanal = resolver_carpeta_semanal(lectura, principal, periodo)
+        comprobar_destino(escritura, semanal, nombre)
+        print(f"Carpeta semana_{periodo.semana}_{periodo.anio} verificada como entrada y salida.", flush=True)
+        entrada = descargar_lote(lectura, semanal, periodo.semana, lote)
         salida = lote / "reportes"
         procesar_docker(entrada, salida, periodo)
         contenido = validar_reporte(salida / nombre)
         print("Docker completado; HTML verificado contra su JSON y generador.", flush=True)
-        archivo = publicar(escritura, destino, nombre, contenido,
+        # No publicar en otra carpeta si la original fue movida o sustituida.
+        if resolver_carpeta_semanal(lectura, principal, periodo) != semanal:
+            raise ErrorPrueba("Cambió la carpeta semanal durante la ejecución; no se publicará el reporte.")
+        archivo = publicar(escritura, semanal, nombre, contenido,
                            lote / "publicaciones", token_publicacion["client_id"])
     enlace = "https://drive.google.com/file/d/" + archivo["id"] + "/view"
     print("Reporte subido y verificado en Drive:", enlace, flush=True)
@@ -135,6 +172,7 @@ def ejecutar(config, lote):
     if resumen:
         with open(resumen, "a", encoding="utf-8") as archivo:
             archivo.write(f"Reporte {periodo.anio}, semana {periodo.semana}: [abrir HTML en Drive]({enlace}).\n\n")
+            archivo.write(f"Carpeta de entradas y reporte: `semana_{periodo.semana}_{periodo.anio}`.\n\n")
             archivo.write(f"SHA-256 HTML: `{hashlib.sha256(contenido).hexdigest()}`\n")
     return enlace
 

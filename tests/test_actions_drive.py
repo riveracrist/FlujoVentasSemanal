@@ -21,7 +21,7 @@ def entorno():
                            "refresh_token": "refresh-ficticio", "scopes": scopes,
                            "token_uri": "https://oauth2.googleapis.com/token"})
     return {"VENTAS_ANIO": "2026", "VENTAS_SEMANA": "28",
-            "DRIVE_INPUT_FOLDER_ID": "entrada", "DRIVE_OUTPUT_FOLDER_ID": "salida",
+            "DRIVE_INPUT_FOLDER_ID": "principal",
             actions.SECRETOS[0]: token(actions.SCOPES_LECTURA),
             actions.SECRETOS[1]: token(actions.SCOPES_PUBLICACION)}
 
@@ -31,10 +31,16 @@ class ActionsDrive(unittest.TestCase):
         self.assertEqual(actions.configuracion(entorno())[0].semana, 28)
         for cambios in [{"VENTAS_ANIO": "2026; echo fallo"}, {"VENTAS_SEMANA": "$(id)"},
                         {"VENTAS_SEMANA": "99"}, {"VENTAS_SEMANA": "1"},
-                        {"DRIVE_OUTPUT_FOLDER_ID": "https://drive.google.com/folder/id"},
+                        {"DRIVE_INPUT_FOLDER_ID": "https://drive.google.com/folder/id"},
+                        {"DRIVE_INPUT_FOLDER_ID": ""},
                         {actions.SECRETOS[0]: ""}]:
             with self.subTest(cambios=cambios), self.assertRaises(ValueError):
                 actions.configuracion({**entorno(), **cambios})
+
+    def test_configuracion_no_depende_del_antiguo_destino(self):
+        config = actions.configuracion(entorno())
+        self.assertEqual(config[1], "principal")
+        self.assertEqual(config, actions.configuracion({**entorno(), "DRIVE_OUTPUT_FOLDER_ID": "antiguo"}))
 
     def test_rechaza_tokens_sin_refresh_servidor_ajeno_y_permisos_excesivos(self):
         original = json.loads(entorno()[actions.SECRETOS[0]])
@@ -65,7 +71,7 @@ class ActionsDrive(unittest.TestCase):
         credencial = oauth.Credentials.from_authorized_user_info.return_value
         credencial.valid = True
         credencial.granted_scopes = actions.SCOPES_LECTURA
-        datos = actions.configuracion(entorno())[3]
+        datos = actions.configuracion(entorno())[2]
         with patch.dict(sys.modules, {transporte.__name__: transporte, oauth.__name__: oauth}):
             self.assertIs(actions.renovar(datos), credencial)
             credencial.refresh.assert_called_once_with(transporte.Request.return_value)
@@ -102,7 +108,8 @@ class ActionsDrive(unittest.TestCase):
         modulo.build = MagicMock()
         stack.enter_context(patch.dict(sys.modules, {"googleapiclient.discovery": modulo}))
         pasos = {}
-        for nombre, valor in [("renovar", Mock()), ("comprobar_destino", None),
+        for nombre, valor in [("renovar", Mock()), ("resolver_carpeta_semanal", "carpeta-semanal"),
+                              ("comprobar_destino", None),
                               ("descargar_lote", Path("/entrada-ficticia")),
                               ("procesar_docker", None), ("validar_reporte", b"HTML-verificado"),
                               ("publicar", {"id": "html-verificado"})]:
@@ -112,7 +119,8 @@ class ActionsDrive(unittest.TestCase):
         return pasos
 
     def test_fallo_previo_impide_publicar_y_no_escribe_exito(self):
-        for fase in ("renovar", "comprobar_destino", "descargar_lote", "procesar_docker", "validar_reporte"):
+        for fase in ("renovar", "resolver_carpeta_semanal", "comprobar_destino",
+                     "descargar_lote", "procesar_docker", "validar_reporte"):
             with self.subTest(fase=fase), tempfile.TemporaryDirectory() as temporal:
                 pasos = self.simular(fase)
                 resumen = Path(temporal) / "resumen"
@@ -121,6 +129,9 @@ class ActionsDrive(unittest.TestCase):
                         actions.ejecutar(actions.configuracion(entorno()), Path(temporal))
                 pasos["publicar"].assert_not_called()
                 self.assertFalse(resumen.exists())
+                if fase in ("renovar", "resolver_carpeta_semanal", "comprobar_destino"):
+                    pasos["descargar_lote"].assert_not_called()
+                    pasos["procesar_docker"].assert_not_called()
 
     def test_exito_solo_tras_publicar_y_verificar(self):
         pasos = self.simular()
@@ -131,7 +142,26 @@ class ActionsDrive(unittest.TestCase):
             self.assertTrue(enlace.endswith("/html-verificado/view"))
             self.assertIn(enlace, resumen.read_text())
             self.assertNotIn("refresh-ficticio", resumen.read_text())
+            self.assertIn("semana_28_2026", resumen.read_text())
             self.assertEqual(pasos["publicar"].call_args.args[3], b"HTML-verificado")
+            self.assertEqual(pasos["comprobar_destino"].call_args.args[1], "carpeta-semanal")
+            self.assertEqual(pasos["descargar_lote"].call_args.args[1:3], ("carpeta-semanal", 28))
+            self.assertEqual(pasos["publicar"].call_args.args[1:3],
+                             ("carpeta-semanal", "reporte_ventas_2026_semana_28.html"))
+            self.assertEqual(pasos["resolver_carpeta_semanal"].call_count, 2)
+
+    def test_carpeta_sustituida_o_inaccesible_antes_de_subir_no_publica(self):
+        for segunda in ("otra-carpeta", actions.ErrorPrueba("carpeta movida o duplicada")):
+            with self.subTest(segunda=segunda), tempfile.TemporaryDirectory() as temporal:
+                pasos = self.simular()
+                pasos["resolver_carpeta_semanal"].side_effect = ["carpeta-semanal", segunda]
+                resumen = Path(temporal) / "resumen"
+                with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(resumen)}):
+                    with self.assertRaises(actions.ErrorPrueba):
+                        actions.ejecutar(actions.configuracion(entorno()), Path(temporal))
+                pasos["validar_reporte"].assert_called_once()
+                pasos["publicar"].assert_not_called()
+                self.assertFalse(resumen.exists())
 
     def test_subida_no_confirmada_no_escribe_resumen_de_exito(self):
         self.simular("publicar")
@@ -154,6 +184,107 @@ class ActionsDrive(unittest.TestCase):
                 self.assertEqual(actions.main(), 1)
             self.assertNotIn("refresh-ficticio", salida.getvalue())
         self.assertFalse(lote[0].exists())
+
+
+class CarpetasSemanales(unittest.TestCase):
+    def servicio(self, paginas, cambios=None):
+        servicio = Mock()
+        servicio.files.return_value.list.return_value.execute.side_effect = paginas
+        servicio.files.return_value.get.return_value.execute.side_effect = [
+            {"id": "principal", "mimeType": actions.FOLDER_MIME},
+            {"id": "semanal", "name": "semana_28_2026", "mimeType": actions.FOLDER_MIME,
+             "parents": ["principal"], **(cambios or {})},
+        ]
+        return servicio
+
+    def carpeta(self, **cambios):
+        return {"id": "semanal", "name": "semana_28_2026", "mimeType": actions.FOLDER_MIME, **cambios}
+
+    def resolver(self, servicio):
+        return actions.resolver_carpeta_semanal(servicio, "principal", actions.configuracion(entorno())[0])
+
+    def test_busca_periodo_exacto_entre_todos_los_hijos_y_paginas(self):
+        servicio = self.servicio([
+            {"files": [self.carpeta(name="semana_29_2026"), self.carpeta(name="semana_28_2025"),
+                       self.carpeta(name="Ventas semana 28 tienda id1.xlsx", mimeType="otro")],
+             "nextPageToken": "segunda"},
+            {"files": [self.carpeta()]},
+        ])
+        self.assertEqual(self.resolver(servicio), "semanal")
+        for llamada in servicio.files.return_value.list.call_args_list:
+            self.assertEqual(llamada.kwargs["q"], "'principal' in parents and trashed = false")
+        self.assertEqual(servicio.files.return_value.list.call_args.kwargs["pageToken"], "segunda")
+        self.assertEqual(set(servicio.files.return_value._mock_children), {"get", "list"})
+
+    def test_rechaza_duplicados_incluso_en_paginas_distintas(self):
+        servicio = self.servicio([
+            {"files": [self.carpeta()], "nextPageToken": "segunda"},
+            {"files": [self.carpeta(id="duplicada")]},
+        ])
+        with self.assertRaisesRegex(actions.ErrorPrueba, "varias carpetas"):
+            self.resolver(servicio)
+
+    def test_falta_carpeta_no_recurre_a_raiz_otra_semana_archivo_o_acceso_directo(self):
+        for hijos in ([], [self.carpeta(name="semana_29_2026")],
+                      [self.carpeta(name="semana_28_2025")],
+                      [self.carpeta(mimeType="text/html")],
+                      [self.carpeta(mimeType="application/vnd.google-apps.shortcut")]):
+            with self.subTest(hijos=hijos):
+                servicio = self.servicio([{"files": hijos}])
+                with self.assertRaisesRegex(actions.ErrorPrueba, "No existe la carpeta semanal semana_28_2026"):
+                    self.resolver(servicio)
+                servicio.files.return_value.create.assert_not_called()
+
+    def test_nombre_sin_cero_inicial_para_semana_de_un_digito(self):
+        servicio = self.servicio([{"files": [self.carpeta(name="semana_7_2026")]}],
+                                 {"name": "semana_7_2026"})
+        periodo = actions.configuracion({**entorno(), "VENTAS_SEMANA": "07"})[0]
+        self.assertEqual(actions.resolver_carpeta_semanal(servicio, "principal", periodo), "semanal")
+
+    def test_rechaza_busqueda_incompleta_aunque_aparezca_una_carpeta(self):
+        servicio = self.servicio([{"files": [self.carpeta()], "incompleteSearch": True}])
+        with self.assertRaisesRegex(actions.ErrorPrueba, "incompleta"):
+            self.resolver(servicio)
+
+    def test_rechaza_carpeta_movida_renombrada_eliminada_o_sustituida(self):
+        for cambios in ({"parents": ["otra"]}, {"name": "semana_29_2026"},
+                        {"trashed": True}, {"mimeType": "text/html"}, {"id": "otra"}):
+            with self.subTest(cambios=cambios):
+                servicio = self.servicio([{"files": [self.carpeta()]}], cambios)
+                with self.assertRaisesRegex(actions.ErrorPrueba, "carpeta semanal cambió"):
+                    self.resolver(servicio)
+
+    def test_ejecucion_con_reporte_previo_en_carpeta_semanal_no_descarga_ni_publica(self):
+        lectura = self.servicio([{"files": [self.carpeta()]}])
+        escritura = Mock()
+        escritura.files.return_value.get.return_value.execute.return_value = {
+            "id": "semanal", "mimeType": actions.FOLDER_MIME,
+            "capabilities": {"canAddChildren": True},
+        }
+        escritura.files.return_value.list.return_value.execute.return_value = {
+            "files": [{"id": "html-previo", "name": "reporte_ventas_2026_semana_28.html"}],
+        }
+        modulo = ModuleType("googleapiclient.discovery")
+        modulo.build = Mock(side_effect=[MagicMock(__enter__=Mock(return_value=lectura)),
+                                        MagicMock(__enter__=Mock(return_value=escritura))])
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(sys.modules, {modulo.__name__: modulo}))
+            stack.enter_context(patch.object(actions, "renovar"))
+            descargar = stack.enter_context(patch.object(actions, "descargar_lote"))
+            docker = stack.enter_context(patch.object(actions, "procesar_docker"))
+            publicar = stack.enter_context(patch.object(actions, "publicar"))
+            temporal = stack.enter_context(tempfile.TemporaryDirectory())
+            resumen = Path(temporal) / "resumen"
+            stack.enter_context(patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(resumen)}))
+            with self.assertRaisesRegex(actions.ErrorPrueba, "Ya existe el reporte de ese periodo"):
+                actions.ejecutar(actions.configuracion(entorno()), Path(temporal))
+            self.assertEqual(escritura.files.return_value.list.call_args.kwargs["q"],
+                             "'semanal' in parents and name = 'reporte_ventas_2026_semana_28.html' and trashed = false")
+            descargar.assert_not_called()
+            docker.assert_not_called()
+            publicar.assert_not_called()
+            escritura.files.return_value.create.assert_not_called()
+            self.assertFalse(resumen.exists())
 
 
 if __name__ == "__main__":
