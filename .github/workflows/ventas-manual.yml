@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       anio:
-        description: Año del periodo (AAAA)
+        description: Año ISO de la semana (AAAA)
         required: true
         type: string
       semana:
-        description: Semana de domingo a sábado (no ISO)
+        description: Semana ISO de lunes a domingo (1 a 52 o 53 según el año)
         required: true
         type: string
 

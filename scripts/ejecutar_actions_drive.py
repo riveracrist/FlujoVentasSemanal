@@ -1,7 +1,7 @@
 """Orquesta Drive → Docker → Drive dentro de semana_N_AAAA.
 
 DRIVE_INPUT_FOLDER_ID identifica la carpeta principal, cuyos hijos directos son
-las carpetas semanales. La carpeta del periodo debe existir: no se crea ni se
+las carpetas semanales (N y AAAA son la semana y el año ISO). La carpeta del periodo debe existir: no se crea ni se
 elige por fecha de modificación. Sus tres XLSX y el HTML comparten ubicación.
 """
 
@@ -171,7 +171,7 @@ def ejecutar(config, lote):
     resumen = os.environ.get("GITHUB_STEP_SUMMARY")
     if resumen:
         with open(resumen, "a", encoding="utf-8") as archivo:
-            archivo.write(f"Reporte {periodo.anio}, semana {periodo.semana}: [abrir HTML en Drive]({enlace}).\n\n")
+            archivo.write(f"Reporte ISO {periodo.anio}-W{periodo.semana:02d} ({periodo.inicio} a {periodo.fin}): [abrir HTML en Drive]({enlace}).\n\n")
             archivo.write(f"Carpeta de entradas y reporte: `semana_{periodo.semana}_{periodo.anio}`.\n\n")
             archivo.write(f"SHA-256 HTML: `{hashlib.sha256(contenido).hexdigest()}`\n")
     return enlace

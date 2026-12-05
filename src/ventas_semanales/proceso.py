@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .lectura import leer_ventas
 from .metricas import calcular
+from .modelo import CONVENCION
 
 
 def procesar(entrada, periodo):
@@ -23,11 +24,12 @@ def procesar(entrada, periodo):
     return {"version_esquema": 1, "codigo_sha256": huella.hexdigest(),
             "periodo": {"anio": periodo.anio, "semana": periodo.semana,
                         "inicio": periodo.inicio.isoformat(), "fin": periodo.fin.isoformat(),
-                        "zona_horaria": "America/Bogota", "convencion": "domingo-sabado; semana 1 contiene enero 1"},
+                        "zona_horaria": "America/Bogota", "convencion": CONVENCION},
             "moneda": "COP", "calidad": calidad,
             "notas": ["Importes y unidades son cadenas decimales exactas; promedios a 2 decimales y porcentajes a 4.",
                       "Sin denominador, ticket promedio y participación son null.",
                       "Se validan todas las filas no vacías antes de excluir fechas ajenas al periodo.",
+                      "Los días sin registros se representan con ceros; esto no acredita que la entrega esté completa.",
                       "Las fórmulas se leen de sus resultados guardados; no se evalúan ni corrigen.",
                       "Sin categorías; el menor volumen comprende solo productos con ventas registradas.",
                       "No se infieren causas comerciales a partir de una sola semana."],
