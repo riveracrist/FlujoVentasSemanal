@@ -49,8 +49,9 @@ jobs:
         env:
           VENTAS_ANIO: ${{ inputs.anio }}
           VENTAS_SEMANA: ${{ inputs.semana }}
+          # Carpeta principal: contiene semana_N_AAAA con sus XLSX y HTML.
+          # El destino se resuelve por periodo; no usa DRIVE_OUTPUT_FOLDER_ID.
           DRIVE_INPUT_FOLDER_ID: ${{ vars.DRIVE_INPUT_FOLDER_ID }}
-          DRIVE_OUTPUT_FOLDER_ID: ${{ vars.DRIVE_OUTPUT_FOLDER_ID }}
           GOOGLE_DRIVE_TOKEN_LECTURA: ${{ secrets.GOOGLE_DRIVE_TOKEN_LECTURA }}
           GOOGLE_DRIVE_TOKEN_PUBLICACION: ${{ secrets.GOOGLE_DRIVE_TOKEN_PUBLICACION }}
         run: .venv/bin/python scripts/ejecutar_actions_drive.py
