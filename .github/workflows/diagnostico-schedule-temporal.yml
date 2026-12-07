@@ -1,0 +1,29 @@
+name: Diagnóstico temporal de schedule
+
+on:
+  # Solo hoy, lunes 7 de diciembre de 2026: 09:00–09:55 Colombia.
+  # Cada cinco minutos para comprobar si GitHub crea eventos schedule.
+  schedule:
+    - cron: '*/5 14 7 12 *'
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostico:
+    name: Registrar recepción del horario
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: Registrar evento sin acceder a datos ni secretos
+        env:
+          EVENTO: ${{ github.event_name }}
+          EXPRESION: ${{ github.event.schedule }}
+          ACTOR: ${{ github.actor }}
+          REFERENCIA: ${{ github.ref }}
+        run: |
+          printf 'evento=%s\n' "$EVENTO"
+          printf 'expresion=%s\n' "$EXPRESION"
+          printf 'actor=%s\n' "$ACTOR"
+          printf 'referencia=%s\n' "$REFERENCIA"
+          date -u '+hora_utc=%Y-%m-%dT%H:%M:%SZ'
