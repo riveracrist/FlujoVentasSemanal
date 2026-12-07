@@ -1,9 +1,9 @@
 name: Ventas semanales
 
 on:
-  # Lunes 06:45 America/Bogota = lunes 11:45 UTC.
+  # Lunes 07:55 America/Bogota = lunes 12:55 UTC.
   schedule:
-    - cron: '45 11 * * 1'
+    - cron: '55 12 * * MON'
   workflow_dispatch:
     inputs:
       anio:
